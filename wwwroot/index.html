@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tafel — shared drawing board</title>
+  <meta name="description" content="A collaborative drawing board. Pick a nickname, open a board and sketch together in real time.">
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div id="landing" class="landing" hidden>
+    <header class="landing-head">
+      <a class="wordmark" href="/">Tafel<span class="wordmark-dot">.</span></a>
+      <div id="landing-user" class="landing-user"></div>
+    </header>
+
+    <main class="landing-main">
+      <section class="intro">
+        <div class="intro-copy">
+          <h1>Sketch <em>together</em> on one board.</h1>
+          <p>Type a nickname, open a board and start drawing. Strokes show up for everyone on the board right away — no account, no setup.</p>
+        </div>
+        <form id="nick-form" class="nick-card" autocomplete="off" novalidate>
+          <label for="nick-input">Your nickname</label>
+          <div class="nick-row">
+            <span class="nick-avatar" id="nick-avatar">?</span>
+            <input id="nick-input" name="nickname" maxlength="24" placeholder="e.g. Anna" autocomplete="off" spellcheck="false">
+            <button type="submit" class="btn btn-primary" id="nick-submit">Start drawing</button>
+          </div>
+          <p class="nick-hint" id="nick-hint">Pick anything you like. You can change it later.</p>
+        </form>
+      </section>
+
+      <section class="boards">
+        <div class="boards-head">
+          <h2>Boards <span id="boards-count" class="count"></span></h2>
+          <button class="btn btn-accent" id="new-board-btn" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            New board
+          </button>
+        </div>
+        <div id="boards-grid" class="boards-grid"></div>
+        <div id="boards-empty" class="boards-empty" hidden>
+          <p>No boards yet.</p>
+          <p class="boards-empty-sub">Create the first one and share the link with whoever you want to draw with.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="landing-foot">Tafel — a shared drawing board for quick sketches.</footer>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="wordmark wordmark-sm" href="/" title="All boards">Tafel<span class="wordmark-dot">.</span></a>
+        <span class="topbar-sep"></span>
+        <input id="board-title" class="board-title" maxlength="60" readonly aria-label="Board title">
+        <span id="role-chip" class="chip" hidden></span>
+      </div>
+
+      <div class="topbar-mid">
+        <button id="undo-btn" class="action-btn" type="button" title="Undo (Ctrl+Z)" disabled>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14.5L4.5 10 9 5.5"/><path d="M4.5 10h10a5.5 5.5 0 010 11H11"/></svg>
+          <span class="action-label"><span class="action-verb">Undo</span><span class="action-title" id="undo-title"></span></span>
+        </button>
+        <button id="redo-btn" class="action-btn" type="button" title="Redo (Ctrl+Y)" disabled>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14.5L19.5 10 15 5.5"/><path d="M19.5 10h-10a5.5 5.5 0 000 11H13"/></svg>
+          <span class="action-label"><span class="action-verb">Redo</span><span class="action-title" id="redo-title"></span></span>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <div id="avatars" class="avatars"></div>
+        <button id="invite-btn" class="btn btn-ghost" type="button" title="Copy the board link">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a4 4 0 005.7 0l2.8-2.8a4 4 0 00-5.7-5.7L11.6 5.7"/><path d="M14 11a4 4 0 00-5.7 0l-2.8 2.8a4 4 0 005.7 5.7l1.2-1.2"/></svg>
+          <span class="lbl">Invite</span>
+        </button>
+        <button id="history-btn" class="btn btn-ghost" type="button" title="Everyone's actions on this board">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+          <span class="lbl">History</span>
+        </button>
+        <button id="export-btn" class="btn btn-ghost" type="button" title="Download this page as a JPEG">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4.5 19.5h15"/></svg>
+          <span class="lbl">Export JPEG</span>
+        </button>
+        <button id="access-btn" class="btn btn-ghost" type="button" title="Members and permissions" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l7 2.8v5.4c0 4.3-2.9 7.6-7 8.8-4.1-1.2-7-4.5-7-8.8V6.3z"/><path d="M9.2 12l2 2 3.6-4"/></svg>
+          <span class="lbl">Access</span>
+        </button>
+        <span class="topbar-sep"></span>
+        <span id="me-chip" class="me-chip"></span>
+        <a class="btn btn-ghost" href="/" id="leave-btn" title="Back to the boards list">Leave</a>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="toolpanel" id="toolpanel" aria-label="Tools and style">
+        <div class="tools" role="toolbar" aria-label="Drawing tools">
+          <button class="tool" data-tool="select" type="button" title="Select and move (V)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5l13 7.4-5.6 1.7-1.9 5.6z"/></svg>
+          </button>
+          <button class="tool" data-tool="hand" type="button" title="Pan the canvas (H)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 12.5V6.2a1.5 1.5 0 013 0v5.3"/><path d="M11.5 11V4.8a1.5 1.5 0 013 0V11"/><path d="M14.5 11.3V6.5a1.5 1.5 0 013 0v7.2"/><path d="M8.5 12.5l-1.3-1.6a1.5 1.5 0 00-2.3 1.9l4.2 5.4a5 5 0 003.9 1.9h.6a4.4 4.4 0 004.4-4.4v-2.4"/></svg>
+          </button>
+          <button class="tool" data-tool="pen" type="button" title="Pen (P)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.2-1 11-11a2.2 2.2 0 00-3.1-3.1l-11 11z"/><path d="M13.4 6.7l3.9 3.9"/></svg>
+          </button>
+          <button class="tool" data-tool="line" type="button" title="Line (L)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 16.5l9-9"/><circle cx="5.6" cy="18.4" r="1.5"/><circle cx="18.4" cy="5.6" r="1.5"/></svg>
+          </button>
+          <button class="tool" data-tool="rect" type="button" title="Rectangle (R)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+          </button>
+          <button class="tool" data-tool="ellipse" type="button" title="Ellipse or circle (O)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="12" rx="8.5" ry="6.5"/></svg>
+          </button>
+          <button class="tool" data-tool="text" type="button" title="Text (T)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7V4.5h14V7"/><path d="M12 4.5v15"/><path d="M8.5 19.5h7"/></svg>
+          </button>
+          <button class="tool" data-tool="eraser" type="button" title="Eraser (E)">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 19.5l-4.6-4.6a1.4 1.4 0 010-2l8.2-8.2a1.4 1.4 0 012 0l4.2 4.2a1.4 1.4 0 010 2l-8.6 8.6z"/><path d="M8.2 10.6l5.2 5.2"/><path d="M13 19.5h6.5"/></svg>
+          </button>
+        </div>
+
+        <div class="panel-sep"></div>
+        <div class="panel-label">Colour</div>
+        <div class="swatches" id="swatches"></div>
+
+        <div class="panel-sep"></div>
+        <div class="panel-label">Stroke</div>
+        <div class="widths" id="widths"></div>
+
+        <div class="panel-sep"></div>
+        <div class="panel-label">Fill</div>
+        <div class="fills" id="fills">
+          <button data-fill="none" type="button" title="Outline only"><i></i></button>
+          <button data-fill="soft" type="button" title="Soft tint"><i></i></button>
+          <button data-fill="solid" type="button" title="Solid fill"><i></i></button>
+        </div>
+
+        <div class="panel-sep"></div>
+        <div class="panel-label">Text size</div>
+        <div class="sizes" id="sizes"></div>
+
+        <div class="panel-sep"></div>
+        <button id="pages-btn" class="tool pages-toggle" type="button" title="Show or hide pages">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="12" height="15" rx="1.5"/><path d="M8 21h9.5a2.5 2.5 0 002.5-2.5V7"/></svg>
+          <span class="badge" id="pages-count">1</span>
+        </button>
+      </aside>
+
+      <main class="stage" id="stage">
+        <canvas id="canvas"></canvas>
+        <div id="viewer-banner" class="banner" hidden>View only — ask a manager for edit access.</div>
+        <div id="conn-banner" class="banner banner-warn" hidden>Reconnecting…</div>
+        <div id="coords" class="coords">x 0 · y 0</div>
+        <div class="zoom-bar">
+          <button id="zoom-out" type="button" title="Zoom out">−</button>
+          <button id="zoom-level" type="button" title="Reset to 100%">100%</button>
+          <button id="zoom-in" type="button" title="Zoom in">+</button>
+          <span class="zoom-sep"></span>
+          <button id="zoom-fit" type="button" title="Fit page to window (0)">Fit</button>
+        </div>
+        <textarea id="text-editor" class="text-editor" hidden spellcheck="false" rows="1"></textarea>
+
+        <aside id="pages-drawer" class="drawer drawer-left" hidden>
+          <div class="drawer-head">
+            <h3>Pages</h3>
+            <button id="add-page-btn" class="btn btn-small" type="button">+ Add page</button>
+          </div>
+          <div id="pages-list" class="pages-list"></div>
+        </aside>
+
+        <aside id="history-drawer" class="drawer drawer-right" hidden>
+          <div class="drawer-head">
+            <h3>History</h3>
+            <button id="history-close" class="icon-btn" type="button" title="Close">×</button>
+          </div>
+          <div id="history-list" class="history-list"></div>
+          <button id="history-more" class="btn btn-small history-more" type="button" hidden>Load older</button>
+        </aside>
+      </main>
+    </div>
+  </div>
+
+  <div id="modal-root" class="modal-root" hidden>
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h3 id="modal-title"></h3>
+        <button class="icon-btn" type="button" data-close-modal title="Close">×</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-foot" class="modal-foot"></div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="tooltip" class="tooltip" hidden></div>
+
+  <script src="/lib/signalr.min.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
