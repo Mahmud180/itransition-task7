@@ -50,18 +50,65 @@ function Invoke-Api([string]$Method, [string]$Path, $User = $null, $Body = $null
 
 # --- tiny SignalR JSON-protocol client over a raw WebSocket ---
 
+Add-Type -TypeDefinition @'
+using System;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+
+public sealed class HubSocket
+{
+    private readonly object gate = new object();
+    private Timer timer;
+
+    public ClientWebSocket Ws { get; } = new ClientWebSocket();
+
+    public void StartPing(int periodMs)
+    {
+        timer = new Timer(_ =>
+        {
+            lock (gate)
+            {
+                if (Ws.State != WebSocketState.Open) return;
+                try
+                {
+                    var bytes = Encoding.UTF8.GetBytes("{\"type\":6}\u001e");
+                    Ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch { }
+            }
+        }, null, periodMs, periodMs);
+    }
+
+    public void Send(string json)
+    {
+        lock (gate)
+        {
+            var bytes = Encoding.UTF8.GetBytes(json + "\u001e");
+            using var cts = new CancellationTokenSource(20000);
+            Ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cts.Token).GetAwaiter().GetResult();
+        }
+    }
+
+    public void Stop()
+    {
+        timer?.Dispose();
+    }
+}
+'@
+
 function Send-HubRaw($c, [string]$Json) {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Json + $RS)
-    $seg = [ArraySegment[byte]]::new($bytes)
-    $cts = [System.Threading.CancellationTokenSource]::new(20000)
-    $null = $c.Ws.SendAsync($seg, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult()
+    $c.Sock.Send($Json)
 }
 
 function Read-Hub($c, [int]$TimeoutMs) {
+    # Note: cancelling a pending ReceiveAsync aborts the socket, so the timeout is
+    # only a safety net. The socket is kept alive by the pinger in HubSocket.
     $buf = [byte[]]::new(32768)
     $cts = [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $TimeoutMs))
+    $res = $null
     try {
-        $res = $c.Ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $cts.Token).GetAwaiter().GetResult()
+        $res = $c.Sock.Ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $cts.Token).GetAwaiter().GetResult()
     } catch {
         $c.Closed = $true
         return $false
@@ -97,12 +144,13 @@ function Connect-Hub($User, [string]$BaseUrl) {
     $neg = Invoke-RestMethod -Method Post -Uri "$BaseUrl/hub/negotiate?$who&negotiateVersion=1" -TimeoutSec 40
     $wsBase = $BaseUrl -replace '^http', 'ws'
     $url = "$wsBase/hub?$who&id=$([uri]::EscapeDataString($neg.connectionToken))"
-    $ws = [System.Net.WebSockets.ClientWebSocket]::new()
+    $sock = [HubSocket]::new()
     $cts = [System.Threading.CancellationTokenSource]::new(30000)
-    $null = $ws.ConnectAsync([Uri]$url, $cts.Token).GetAwaiter().GetResult()
+    $null = $sock.Ws.ConnectAsync([Uri]$url, $cts.Token).GetAwaiter().GetResult()
+    $sock.StartPing(8000)
     $c = @{
         User = $User
-        Ws = $ws
+        Sock = $sock
         Bytes = [System.Collections.Generic.List[byte]]::new()
         Pending = @{}
         Events = [System.Collections.Generic.List[object]]::new()
@@ -153,12 +201,23 @@ function Wait-HubEvent($c, [string]$Target, [scriptblock]$Where = $null, [int]$T
 
 function Close-Hub($c) {
     if (-not $c -or $c.Closed) { return }
+    $c.Closed = $true
+    try { $c.Sock.Stop() } catch { }
     try {
         $cts = [System.Threading.CancellationTokenSource]::new(3000)
-        $null = $c.Ws.CloseOutputAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'bye', $cts.Token).GetAwaiter().GetResult()
+        $null = $c.Sock.Ws.CloseOutputAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'bye', $cts.Token).GetAwaiter().GetResult()
+        # Wait for the server's close frame so the connection is closed cleanly all the way through.
+        $buf = [byte[]]::new(1024)
+        $until = [DateTime]::UtcNow.AddSeconds(3)
+        while ([DateTime]::UtcNow -lt $until) {
+            $left = [int]($until - [DateTime]::UtcNow).TotalMilliseconds
+            if ($left -le 0) { break }
+            $wait = [System.Threading.CancellationTokenSource]::new($left)
+            $res = $c.Sock.Ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $wait.Token).GetAwaiter().GetResult()
+            if ($res.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) { break }
+        }
     } catch { }
-    try { $c.Ws.Dispose() } catch { }
-    $c.Closed = $true
+    try { $c.Sock.Ws.Dispose() } catch { }
 }
 
 function New-Op([string]$Kind, [string]$Title, $Payload, $PageId = $null, $UndoOf = $null) {
@@ -457,6 +516,11 @@ try {
     Check 'ops since a sequence number skips older entries' ($opsTail.Json.ops.Count -eq ($allSeq[0] - $since) -and $opsTail.Json.ops[0].seq -eq ($since + 1))
 
     Write-Host "`nLeaving, deleting and persistence" -ForegroundColor Cyan
+
+    Start-Sleep -Seconds 35
+    $idleOk = $true
+    try { $null = Invoke-Hub $hubA 'SetActivePage' @($boardId, $page1) } catch { $idleOk = $false }
+    Check 'connection survives 35 seconds without traffic' ($idleOk -and -not $hubA.Closed)
 
     Close-Hub $hubB
     $afterLeave = Wait-HubEvent $hubA 'PresenceChanged' { param($a) @($a[0]).Count -eq 2 -and -not (@($a[0]) | Where-Object { $_.userId -eq $B.id }) }
