@@ -11,10 +11,32 @@ public sealed class Db
         var raw = config["DATABASE_URL"] ?? config.GetConnectionString("DefaultConnection") ?? "";
         var builder = Parse(raw);
         Schema = string.IsNullOrWhiteSpace(config["DB_SCHEMA"]) ? "task7" : config["DB_SCHEMA"]!.Trim();
-        builder.SearchPath = Schema;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(Schema, "^[a-z_][a-z0-9_]*$"))
+        {
+            throw new InvalidOperationException("DB_SCHEMA must be a plain lower-case identifier.");
+        }
         builder.MaxPoolSize = 20;
         builder.ApplicationName = "task7";
-        _source = NpgsqlDataSource.Create(builder.ConnectionString);
+        // Npgsql normally sends RESET ALL when a connection goes back to the pool, which would
+        // wipe the search_path set below. Nothing else here depends on session state.
+        builder.NoResetOnClose = true;
+
+        // Some hosted poolers drop startup parameters such as search_path, so set it
+        // on every new physical connection instead of relying on the connection string.
+        var dataSource = new NpgsqlDataSourceBuilder(builder.ConnectionString);
+        var setPath = $"SET search_path TO {Schema}, public";
+        dataSource.UsePhysicalConnectionInitializer(
+            conn =>
+            {
+                using var cmd = new NpgsqlCommand(setPath, conn);
+                cmd.ExecuteNonQuery();
+            },
+            async conn =>
+            {
+                await using var cmd = new NpgsqlCommand(setPath, conn);
+                await cmd.ExecuteNonQueryAsync();
+            });
+        _source = dataSource.Build();
     }
 
     public string Schema { get; }
